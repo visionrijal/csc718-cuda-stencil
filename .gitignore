@@ -1,0 +1,8 @@
+# build outputs
+stencil_cpu
+stencil_basic
+stencil_tiled
+*.o
+__pycache__/
+# course-provided handouts (not redistributed)
+*.pdf
