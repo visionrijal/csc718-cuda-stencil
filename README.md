@@ -50,12 +50,19 @@ python3 make_tables.py     # prints the report tables from results/summary.txt
 
 ## Environment
 
-Results below are from a local test run (full log in `local_test_results/evidence.txt`):
+Results were collected in a Jupyter session on the DSU Open OnDemand cluster (node `Slurm-3-3`). The full log is `results/evidence.txt`.
 
-- GPU model: NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, compute capability 8.9, 24 SMs, maxThreadsPerBlock = 1024, 48 KB shared memory per block
-- Driver: 620.70.06
-- CUDA compiler: nvcc 13.4 (V13.4.92); host compiler gcc 16.2.1
-- Each CUDA program also prints the GPU name, compute capability, SM count, `maxThreadsPerBlock` and shared memory per block. It refuses to run if BLOCK x BLOCK exceeds `maxThreadsPerBlock`, so it confirms that BLOCK = 32 (1024 threads) is supported.
+- GPU: MIG partition `1g.12gb` of an NVIDIA H100 NVL (compute capability 9.0, 16 SMs, 11008 MiB, maxThreadsPerBlock = 1024, 48 KB shared memory per block)
+- Driver: 610.57.04
+- CUDA compiler: nvcc 13.3 (V13.3.73), from `/usr/local/cuda/bin`; host compiler gcc 12.2.0 (Debian)
+- Each CUDA program prints the GPU name, compute capability, SM count, `maxThreadsPerBlock` and shared memory per block. It refuses to run if BLOCK x BLOCK exceeds `maxThreadsPerBlock`, so it confirms that BLOCK = 32 (1024 threads) is supported.
+
+`nvcc` is not on the PATH by default on the cluster. In a notebook cell, add it with:
+
+```python
+import os
+os.environ["PATH"] = "/usr/local/cuda/bin:" + os.environ["PATH"]
+```
 
 ## Problem sizes and block sizes
 
@@ -63,7 +70,7 @@ Results below are from a local test run (full log in `local_test_results/evidenc
 - Performance: N = 4096 and N = 8192, BLOCK = 16 for all three implementations.
 - Block-size experiment: N = 8192, BLOCK in {8, 16, 32}.
 
-## Local results (RTX 4060 Laptop GPU)
+## Results (H100 NVL MIG 1g.12gb)
 
 All 30 GPU runs in `run_all.sh` passed, including the extra non-divisible N checks. Times are in ms, median of 5 trials.
 
@@ -78,25 +85,25 @@ All 30 GPU runs in `run_all.sh` passed, including the extra non-divisible N chec
 
 | N | CPU | basic kernel | tiled kernel | basic end-to-end | tiled end-to-end |
 |---|---|---|---|---|---|
-| 4096 | 13.680 | 0.6406 | 0.5694 | 11.518 | 11.510 |
-| 8192 | 51.288 | 2.3980 | 2.5865 | 45.517 | 45.805 |
+| 4096 | 16.853 | 0.5460 | 0.7476 | 10.420 | 10.721 |
+| 8192 | 66.283 | 2.1793 | 2.9786 | 41.292 | 42.119 |
 
 **Speedups (BLOCK = 16)**
 
 | N | basic kernel | tiled kernel | basic end-to-end | tiled end-to-end | tiled vs basic kernel |
 |---|---|---|---|---|---|
-| 4096 | 21.4x | 24.0x | 1.19x | 1.19x | 1.125x |
-| 8192 | 21.4x | 19.8x | 1.13x | 1.12x | 0.927x |
+| 4096 | 30.9x | 22.5x | 1.62x | 1.57x | 0.730x |
+| 8192 | 30.4x | 22.3x | 1.61x | 1.57x | 0.732x |
 
 **Block-size experiment (N = 8192, kernel time)**
 
-The BLOCK = 16 row is a second, separate run of the configuration above. At N = 8192 the two kernels swap order between runs (trials vary by about 10% on this laptop GPU), so the difference there is within noise.
-
 | BLOCK | threads/block | basic kernel | tiled kernel | tiled vs basic |
 |---|---|---|---|---|
-| 8 | 64 | 2.2854 | 2.5507 | 0.896x |
-| 16 | 256 | 2.5557 | 2.3521 | 1.087x |
-| 32 | 1024 | 2.7900 | 3.1836 | 0.876x |
+| 8 | 64 | 2.4274 | 3.4517 | 0.703x |
+| 16 | 256 | 2.1792 | 2.9879 | 0.729x |
+| 32 | 1024 | 2.5583 | 3.3050 | 0.774x |
+
+On this GPU the tiled kernel is slower than the basic kernel at every block size; see `report/report.pdf` for the discussion.
 
 ## Implementation summary
 

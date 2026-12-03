@@ -1,0 +1,33 @@
+RESULT impl=cpu N=513 BLOCK=- cpu_ms=0.2906
+RESULT impl=basic N=513 BLOCK=16 kernel_ms=0.0078 e2e_ms=0.2260 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=513 BLOCK=16 kernel_ms=0.0113 e2e_ms=0.2227 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=1 BLOCK=8 kernel_ms=0.0044 e2e_ms=0.0229 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=2 BLOCK=8 kernel_ms=0.0023 e2e_ms=0.0150 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=3 BLOCK=8 kernel_ms=0.0023 e2e_ms=0.0155 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=17 BLOCK=8 kernel_ms=0.0029 e2e_ms=0.0185 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=100 BLOCK=8 kernel_ms=0.0029 e2e_ms=0.0347 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=1000 BLOCK=8 kernel_ms=0.0469 e2e_ms=0.7156 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=1 BLOCK=16 kernel_ms=0.0024 e2e_ms=0.0151 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=2 BLOCK=16 kernel_ms=0.0023 e2e_ms=0.0147 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=3 BLOCK=16 kernel_ms=0.0045 e2e_ms=0.0240 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=17 BLOCK=16 kernel_ms=0.0023 e2e_ms=0.0160 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=100 BLOCK=16 kernel_ms=0.0026 e2e_ms=0.0345 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=1000 BLOCK=16 kernel_ms=0.0468 e2e_ms=0.7012 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=1 BLOCK=32 kernel_ms=0.0024 e2e_ms=0.0148 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=2 BLOCK=32 kernel_ms=0.0023 e2e_ms=0.0134 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=3 BLOCK=32 kernel_ms=0.0023 e2e_ms=0.0154 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=17 BLOCK=32 kernel_ms=0.0045 e2e_ms=0.0251 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=100 BLOCK=32 kernel_ms=0.0041 e2e_ms=0.0612 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=1000 BLOCK=32 kernel_ms=0.0509 e2e_ms=0.7117 maxerr=0.000e+00 PASS
+RESULT impl=cpu N=4096 BLOCK=- cpu_ms=16.8530
+RESULT impl=basic N=4096 BLOCK=16 kernel_ms=0.5460 e2e_ms=10.4197 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=4096 BLOCK=16 kernel_ms=0.7476 e2e_ms=10.7210 maxerr=0.000e+00 PASS
+RESULT impl=cpu N=8192 BLOCK=- cpu_ms=66.2832
+RESULT impl=basic N=8192 BLOCK=16 kernel_ms=2.1793 e2e_ms=41.2920 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=8192 BLOCK=16 kernel_ms=2.9786 e2e_ms=42.1188 maxerr=0.000e+00 PASS
+RESULT impl=basic N=8192 BLOCK=8 kernel_ms=2.4274 e2e_ms=46.1521 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=8192 BLOCK=8 kernel_ms=3.4517 e2e_ms=42.4321 maxerr=0.000e+00 PASS
+RESULT impl=basic N=8192 BLOCK=16 kernel_ms=2.1792 e2e_ms=40.8429 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=8192 BLOCK=16 kernel_ms=2.9879 e2e_ms=47.3310 maxerr=0.000e+00 PASS
+RESULT impl=basic N=8192 BLOCK=32 kernel_ms=2.5583 e2e_ms=46.5327 maxerr=0.000e+00 PASS
+RESULT impl=tiled N=8192 BLOCK=32 kernel_ms=3.3050 e2e_ms=42.0499 maxerr=0.000e+00 PASS

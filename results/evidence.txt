@@ -1,0 +1,394 @@
+===== Environment =====
+$ date
+Thu Dec  3 02:53:31 PM CST 2026
+
+$ hostname
+Slurm-3-3
+
+$ nvidia-smi
+Thu Dec  3 14:53:31 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 610.57.04              KMD Version: 610.57.04     CUDA UMD Version: 13.3     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA H100 NVL                On  |   00000000:46:00.0 Off |                   On |
+| N/A   37C    P0             88W /  400W |    8496MiB /  95830MiB |     N/A      Default |
+|                                         |                        |              Enabled |
++-----------------------------------------+------------------------+----------------------+
+|   1  NVIDIA H100 NVL                On  |   00000000:D8:00.0 Off |                   On |
+| N/A   38C    P0             91W /  400W |    2237MiB /  95830MiB |     N/A      Default |
+|                                         |                        |              Enabled |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| MIG devices:                                                                            |
++------------------+----------------------------------+-----------+-----------------------+
+| GPU  GI  CI  MIG |              Shared Memory-Usage |        Vol|        Shared         |
+|      ID  ID  Dev |                Shared BAR1-Usage | SM     Unc| CE ENC  DEC  OFA  JPG |
+|                  |                                  |        ECC|                       |
+|==================+==================================+===========+=======================|
+|  0   10   0   0  |              15MiB / 11008MiB    | 16      0 |  1   0    1    0    1 |
+|                  |               0MiB /  4406MiB    |           |                       |
++------------------+----------------------------------+-----------+-----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|    1    8    0          3375346      C   ...ink/CSC578/genaipt/bin/python       2128MiB |
++-----------------------------------------------------------------------------------------+
+
+$ nvidia-smi --query-gpu=name,memory.total,driver_version,compute_cap --format=csv
+name, memory.total [MiB], driver_version, compute_cap
+NVIDIA H100 NVL, 95830 MiB, 610.57.04, 9.0
+NVIDIA H100 NVL, 95830 MiB, 610.57.04, 9.0
+
+$ nvcc --version
+nvcc: NVIDIA (R) Cuda compiler driver
+Copyright (c) 2005-2026 NVIDIA Corporation
+Built on Tue_Jun_09_02:43:40_PM_PDT_2026
+Cuda compilation tools, release 13.3, V13.3.73
+Build cuda_13.3.r13.3/compiler.38244171_0
+
+$ gcc --version
+gcc (Debian 12.2.0-14+deb12u1) 12.2.0
+Copyright (C) 2022 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+
+===== Build =====
+$ make clean
+rm -f stencil_cpu stencil_basic stencil_tiled
+
+$ make
+cc -O2 -Wall -o stencil_cpu stencil_cpu.c -lm
+nvcc -O2 -o stencil_basic stencil_basic.cu
+nvcc -O2 -o stencil_tiled stencil_tiled.cu
+
+===== R1/R2 correctness: N=513 BLOCK=16 =====
+$ ./stencil_cpu 513
+[CPU] N=513
+  trials (ms): 0.778 0.297 0.278 0.291 0.255
+  checksum = 131584.147807
+RESULT impl=cpu N=513 BLOCK=- cpu_ms=0.2906
+
+$ ./stencil_basic 513 16
+[basic] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[basic] N=513 BLOCK=16 grid=33x33
+  CPU checksum = 131584.147807
+  GPU checksum = 131584.147807
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0079 0.0078 0.0078 0.0078 0.0078
+  end-to-end (ms), 5 trials: 0.2692 0.2286 0.2170 0.2260 0.2220
+RESULT impl=basic N=513 BLOCK=16 kernel_ms=0.0078 e2e_ms=0.2260 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 513 16
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=513 BLOCK=16 grid=33x33
+  CPU checksum = 131584.147807
+  GPU checksum = 131584.147807
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0116 0.0113 0.0113 0.0113 0.0113
+  end-to-end (ms), 5 trials: 0.2730 0.2345 0.2227 0.2204 0.2185
+RESULT impl=tiled N=513 BLOCK=16 kernel_ms=0.0113 e2e_ms=0.2227 maxerr=0.000e+00 PASS
+
+===== Extra correctness: N not divisible by BLOCK, all block sizes =====
+$ ./stencil_tiled 1 8
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=1 BLOCK=8 grid=1x1
+  CPU checksum = 0.000000
+  GPU checksum = 0.000000
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0048 0.0044 0.0043 0.0044 0.0045
+  end-to-end (ms), 5 trials: 0.0264 0.0229 0.0236 0.0227 0.0222
+RESULT impl=tiled N=1 BLOCK=8 kernel_ms=0.0044 e2e_ms=0.0229 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 2 8
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=2 BLOCK=8 grid=1x1
+  CPU checksum = 0.600000
+  GPU checksum = 0.600000
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0025 0.0023 0.0023 0.0023 0.0024
+  end-to-end (ms), 5 trials: 0.0176 0.0150 0.0154 0.0147 0.0144
+RESULT impl=tiled N=2 BLOCK=8 kernel_ms=0.0023 e2e_ms=0.0150 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 3 8
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=3 BLOCK=8 grid=1x1
+  CPU checksum = 2.700000
+  GPU checksum = 2.700000
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0024 0.0023 0.0022 0.0023 0.0022
+  end-to-end (ms), 5 trials: 0.0178 0.0155 0.0151 0.0146 0.0156
+RESULT impl=tiled N=3 BLOCK=8 kernel_ms=0.0023 e2e_ms=0.0155 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 17 8
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=17 BLOCK=8 grid=3x3
+  CPU checksum = 143.756000
+  GPU checksum = 143.756000
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0034 0.0030 0.0029 0.0029 0.0029
+  end-to-end (ms), 5 trials: 0.0231 0.0177 0.0185 0.0187 0.0181
+RESULT impl=tiled N=17 BLOCK=8 kernel_ms=0.0029 e2e_ms=0.0185 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 100 8
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=100 BLOCK=8 grid=13x13
+  CPU checksum = 5000.007993
+  GPU checksum = 5000.007993
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0031 0.0029 0.0029 0.0029 0.0029
+  end-to-end (ms), 5 trials: 0.0331 0.0378 0.0345 0.0347 0.0376
+RESULT impl=tiled N=100 BLOCK=8 kernel_ms=0.0029 e2e_ms=0.0347 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 1000 8
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=1000 BLOCK=8 grid=125x125
+  CPU checksum = 499998.311265
+  GPU checksum = 499998.311265
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0469 0.0468 0.0470 0.0470 0.0469
+  end-to-end (ms), 5 trials: 1.2397 0.7156 0.7417 0.7067 0.7083
+RESULT impl=tiled N=1000 BLOCK=8 kernel_ms=0.0469 e2e_ms=0.7156 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 1 16
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=1 BLOCK=16 grid=1x1
+  CPU checksum = 0.000000
+  GPU checksum = 0.000000
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0024 0.0023 0.0024 0.0023 0.0024
+  end-to-end (ms), 5 trials: 0.0173 0.0151 0.0153 0.0142 0.0147
+RESULT impl=tiled N=1 BLOCK=16 kernel_ms=0.0024 e2e_ms=0.0151 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 2 16
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=2 BLOCK=16 grid=1x1
+  CPU checksum = 0.600000
+  GPU checksum = 0.600000
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0023 0.0030 0.0022 0.0023 0.0022
+  end-to-end (ms), 5 trials: 0.0176 0.0147 0.0150 0.0146 0.0140
+RESULT impl=tiled N=2 BLOCK=16 kernel_ms=0.0023 e2e_ms=0.0147 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 3 16
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=3 BLOCK=16 grid=1x1
+  CPU checksum = 2.700000
+  GPU checksum = 2.700000
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0047 0.0045 0.0043 0.0045 0.0046
+  end-to-end (ms), 5 trials: 0.0295 0.0240 0.0240 0.0243 0.0239
+RESULT impl=tiled N=3 BLOCK=16 kernel_ms=0.0045 e2e_ms=0.0240 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 17 16
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=17 BLOCK=16 grid=2x2
+  CPU checksum = 143.756000
+  GPU checksum = 143.756000
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0024 0.0023 0.0023 0.0023 0.0024
+  end-to-end (ms), 5 trials: 0.0181 0.0204 0.0160 0.0149 0.0154
+RESULT impl=tiled N=17 BLOCK=16 kernel_ms=0.0023 e2e_ms=0.0160 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 100 16
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=100 BLOCK=16 grid=7x7
+  CPU checksum = 5000.007993
+  GPU checksum = 5000.007993
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0028 0.0026 0.0026 0.0026 0.0026
+  end-to-end (ms), 5 trials: 0.0376 0.0347 0.0328 0.0326 0.0345
+RESULT impl=tiled N=100 BLOCK=16 kernel_ms=0.0026 e2e_ms=0.0345 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 1000 16
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=1000 BLOCK=16 grid=63x63
+  CPU checksum = 499998.311265
+  GPU checksum = 499998.311265
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0471 0.0466 0.0466 0.0468 0.0468
+  end-to-end (ms), 5 trials: 1.1869 0.7055 0.7001 0.7012 0.7010
+RESULT impl=tiled N=1000 BLOCK=16 kernel_ms=0.0468 e2e_ms=0.7012 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 1 32
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=1 BLOCK=32 grid=1x1
+  CPU checksum = 0.000000
+  GPU checksum = 0.000000
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0025 0.0024 0.0024 0.0025 0.0024
+  end-to-end (ms), 5 trials: 0.0172 0.0145 0.0148 0.0153 0.0148
+RESULT impl=tiled N=1 BLOCK=32 kernel_ms=0.0024 e2e_ms=0.0148 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 2 32
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=2 BLOCK=32 grid=1x1
+  CPU checksum = 0.600000
+  GPU checksum = 0.600000
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0024 0.0023 0.0022 0.0023 0.0023
+  end-to-end (ms), 5 trials: 0.0168 0.0134 0.0134 0.0134 0.0131
+RESULT impl=tiled N=2 BLOCK=32 kernel_ms=0.0023 e2e_ms=0.0134 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 3 32
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=3 BLOCK=32 grid=1x1
+  CPU checksum = 2.700000
+  GPU checksum = 2.700000
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0025 0.0024 0.0023 0.0023 0.0023
+  end-to-end (ms), 5 trials: 0.0170 0.0157 0.0154 0.0150 0.0145
+RESULT impl=tiled N=3 BLOCK=32 kernel_ms=0.0023 e2e_ms=0.0154 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 17 32
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=17 BLOCK=32 grid=1x1
+  CPU checksum = 143.756000
+  GPU checksum = 143.756000
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0047 0.0044 0.0044 0.0045 0.0045
+  end-to-end (ms), 5 trials: 0.0296 0.0249 0.0251 0.0244 0.0255
+RESULT impl=tiled N=17 BLOCK=32 kernel_ms=0.0045 e2e_ms=0.0251 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 100 32
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=100 BLOCK=32 grid=4x4
+  CPU checksum = 5000.007993
+  GPU checksum = 5000.007993
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0043 0.0040 0.0040 0.0041 0.0042
+  end-to-end (ms), 5 trials: 0.0531 0.0548 0.0649 0.0612 0.0652
+RESULT impl=tiled N=100 BLOCK=32 kernel_ms=0.0041 e2e_ms=0.0612 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 1000 32
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=1000 BLOCK=32 grid=32x32
+  CPU checksum = 499998.311265
+  GPU checksum = 499998.311265
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.0509 0.0509 0.0509 0.0507 0.0509
+  end-to-end (ms), 5 trials: 1.1389 0.7339 0.7117 0.7038 0.7044
+RESULT impl=tiled N=1000 BLOCK=32 kernel_ms=0.0509 e2e_ms=0.7117 maxerr=0.000e+00 PASS
+
+===== Main comparison: BLOCK=16, N=4096 and N=8192 =====
+$ ./stencil_cpu 4096
+[CPU] N=4096
+  trials (ms): 66.974 17.194 16.683 16.853 16.710
+  checksum = 8388606.539635
+RESULT impl=cpu N=4096 BLOCK=- cpu_ms=16.8530
+
+$ ./stencil_basic 4096 16
+[basic] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[basic] N=4096 BLOCK=16 grid=256x256
+  CPU checksum = 8388606.539635
+  GPU checksum = 8388606.539635
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.5458 0.5463 0.5458 0.5460 0.5462
+  end-to-end (ms), 5 trials: 11.1013 10.4143 10.4129 10.4197 10.4794
+RESULT impl=basic N=4096 BLOCK=16 kernel_ms=0.5460 e2e_ms=10.4197 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 4096 16
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=4096 BLOCK=16 grid=256x256
+  CPU checksum = 8388606.539635
+  GPU checksum = 8388606.539635
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 0.7476 0.7476 0.7479 0.7475 0.7477
+  end-to-end (ms), 5 trials: 11.2085 10.5768 10.7210 10.6483 10.7281
+RESULT impl=tiled N=4096 BLOCK=16 kernel_ms=0.7476 e2e_ms=10.7210 maxerr=0.000e+00 PASS
+
+$ ./stencil_cpu 8192
+[CPU] N=8192
+  trials (ms): 223.999 66.287 65.669 66.283 65.942
+  checksum = 33554431.750518
+RESULT impl=cpu N=8192 BLOCK=- cpu_ms=66.2832
+
+$ ./stencil_basic 8192 16
+[basic] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[basic] N=8192 BLOCK=16 grid=512x512
+  CPU checksum = 33554431.750518
+  GPU checksum = 33554431.750518
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 2.1793 2.1801 2.1795 2.1763 2.1749
+  end-to-end (ms), 5 trials: 80.0371 41.2920 41.2074 41.1630 41.3282
+RESULT impl=basic N=8192 BLOCK=16 kernel_ms=2.1793 e2e_ms=41.2920 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 8192 16
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=8192 BLOCK=16 grid=512x512
+  CPU checksum = 33554431.750518
+  GPU checksum = 33554431.750518
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 2.9888 2.9824 2.9739 2.9778 2.9786
+  end-to-end (ms), 5 trials: 78.3980 42.1128 42.1188 42.0499 50.2158
+RESULT impl=tiled N=8192 BLOCK=16 kernel_ms=2.9786 e2e_ms=42.1188 maxerr=0.000e+00 PASS
+
+===== Block-size experiment: N=8192, BLOCK in {8,16,32} =====
+$ ./stencil_basic 8192 8
+[basic] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[basic] N=8192 BLOCK=8 grid=1024x1024
+  CPU checksum = 33554431.750518
+  GPU checksum = 33554431.750518
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 2.4403 2.4396 2.4274 2.3992 2.4012
+  end-to-end (ms), 5 trials: 95.3815 46.2327 45.8723 46.0627 46.1521
+RESULT impl=basic N=8192 BLOCK=8 kernel_ms=2.4274 e2e_ms=46.1521 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 8192 8
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=8192 BLOCK=8 grid=1024x1024
+  CPU checksum = 33554431.750518
+  GPU checksum = 33554431.750518
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 3.4603 3.4598 3.4447 3.4501 3.4517
+  end-to-end (ms), 5 trials: 91.6969 42.4321 42.3989 42.3092 50.7280
+RESULT impl=tiled N=8192 BLOCK=8 kernel_ms=3.4517 e2e_ms=42.4321 maxerr=0.000e+00 PASS
+
+$ ./stencil_basic 8192 16
+[basic] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[basic] N=8192 BLOCK=16 grid=512x512
+  CPU checksum = 33554431.750518
+  GPU checksum = 33554431.750518
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 2.1794 2.1794 2.1792 2.1778 2.1741
+  end-to-end (ms), 5 trials: 41.5124 40.7644 40.8429 74.1889 40.7101
+RESULT impl=basic N=8192 BLOCK=16 kernel_ms=2.1792 e2e_ms=40.8429 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 8192 16
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=8192 BLOCK=16 grid=512x512
+  CPU checksum = 33554431.750518
+  GPU checksum = 33554431.750518
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 2.9884 2.9879 2.9877 2.9881 2.9854
+  end-to-end (ms), 5 trials: 103.9630 48.6593 47.1933 47.3310 47.1939
+RESULT impl=tiled N=8192 BLOCK=16 kernel_ms=2.9879 e2e_ms=47.3310 maxerr=0.000e+00 PASS
+
+$ ./stencil_basic 8192 32
+[basic] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[basic] N=8192 BLOCK=32 grid=256x256
+  CPU checksum = 33554431.750518
+  GPU checksum = 33554431.750518
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 2.5583 2.5583 2.5584 2.5563 2.5550
+  end-to-end (ms), 5 trials: 72.0628 46.5327 55.4034 41.2288 41.2785
+RESULT impl=basic N=8192 BLOCK=32 kernel_ms=2.5583 e2e_ms=46.5327 maxerr=0.000e+00 PASS
+
+$ ./stencil_tiled 8192 32
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
+[tiled] N=8192 BLOCK=32 grid=256x256
+  CPU checksum = 33554431.750518
+  GPU checksum = 33554431.750518
+  max abs error = 0.000e+00  -> PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 3.3114 3.3077 3.3041 3.3040 3.3050
+  end-to-end (ms), 5 trials: 71.7275 58.8163 42.0321 41.9782 42.0499
+RESULT impl=tiled N=8192 BLOCK=32 kernel_ms=3.3050 e2e_ms=42.0499 maxerr=0.000e+00 PASS
+

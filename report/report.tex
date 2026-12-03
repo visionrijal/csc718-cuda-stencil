@@ -21,8 +21,8 @@
 \fvset{fontsize=\scriptsize,frame=single,framesep=3pt}
 
 \title{\vspace{-2em}\textbf{CSC 718 Assignment 4}\\[2pt]
-\large 2D Five-Point Stencil in CUDA: Global-Memory and Shared-Memory Versions}
-\author{Student Name}
+\large 2D Five-Point Stencil in CUDA}
+\author{Vision Rijal}
 \date{December 2026}
 
 \begin{document}
@@ -31,74 +31,73 @@
 
 \section{Overview}
 
-I wrote three programs that apply one five-point stencil to an $N \times N$ array of
-\texttt{float} values: a sequential CPU reference (\texttt{stencil\_cpu}), a basic CUDA
-version that reads everything from global memory (\texttt{stencil\_basic}), and a CUDA
-version that first copies each block's data into shared memory (\texttt{stencil\_tiled}).
-For each interior cell the output is
+This assignment computes a five-point stencil on an $N \times N$ grid of \texttt{float}
+values. Each inside cell of the output is the average of the cell and its four neighbors
+(up, down, left, right):
 \[
-B[r,c] = \bigl(A[r,c] + A[r-1,c] + A[r+1,c] + A[r,c-1] + A[r,c+1]\bigr) / 5,
+B[r,c] = \bigl(A[r,c] + A[r-1,c] + A[r+1,c] + A[r,c-1] + A[r,c+1]\bigr) / 5 .
 \]
-and cells in the first and last row and column are copied from the input unchanged. All three
-programs fill the input with $A[r,c] = ((17r + 13c) \bmod 101)/100$.
+Cells on the outer edge of the grid are copied unchanged. The input is filled with
+$A[r,c] = ((17r + 13c) \bmod 101)/100$ so every program works on the same data.
 
-Both CUDA versions match the CPU output exactly at $N = 513$. On the test GPU the kernels
-run about 20--24 times faster than the CPU, but the program as a whole is only 1.1--1.2
-times faster once the time to copy data to and from the GPU is included. The tiled kernel
-was 13\% faster than the basic kernel at $N = 4096$; at $N = 8192$ the two were within
-run-to-run noise of each other.
+I wrote three programs:
+\begin{itemize}[leftmargin=1.5em]
+\item \texttt{stencil\_cpu}: a plain single-threaded C version, used as the reference.
+\item \texttt{stencil\_basic}: a CUDA version where each GPU thread reads its five values
+straight from the GPU's main memory (global memory).
+\item \texttt{stencil\_tiled}: a CUDA version where each block of threads first copies its
+part of the grid into shared memory, a small fast memory inside the GPU, and then computes
+from there.
+\end{itemize}
 
-\section{Implementation}
+Main results: both GPU versions give exactly the same answer as the CPU. The basic GPU kernel computes
+the stencil about 30 times faster than the CPU, but copying the data to and from the GPU
+takes so long that the whole program is only about 1.6 times faster. On the GPU I used, the
+shared-memory version was slower than the basic version.
 
-\subsection{CPU reference}
-\texttt{stencil\_cpu.c} loops over rows and columns, copies boundary cells, and averages
-the five values for every other cell. The same function (in \texttt{common.h}) also
-produces the reference output that the CUDA programs check against.
+\section{How the Programs Work}
 
-\subsection{Basic CUDA kernel}
-Each thread computes one output element. The block is \texttt{BLOCK}$\times$\texttt{BLOCK}
-threads and the grid has $\lceil N/\mathtt{BLOCK} \rceil$ blocks in each direction, so the
-whole array is covered even when $N$ is not a multiple of \texttt{BLOCK}. A thread finds its
-cell with \texttt{r = blockIdx.y*blockDim.y + threadIdx.y} and
-\texttt{c = blockIdx.x*blockDim.x + threadIdx.x}. Threads with \texttt{r >= N} or
-\texttt{c >= N} exit without touching memory. Each interior thread reads its five values
-directly from global memory, so every input value is requested by up to five different
-threads.
+\subsection{CPU version}
+Two nested loops visit every cell. Edge cells are copied; every other cell gets the average
+of five values. This function is also used by the GPU programs to check their answers.
 
-\subsection{Shared-memory tiled kernel}
-Each block allocates a tile of $(\mathtt{BLOCK}+2) \times (\mathtt{BLOCK}+2)$ floats in
-dynamic shared memory: the block's own cells plus a one-cell border (the halo) on every side.
-The kernel runs in three steps.
+\subsection{Basic CUDA version}
+Each GPU thread computes one output cell. Threads are grouped into square blocks of
+\texttt{BLOCK}$\times$\texttt{BLOCK} threads, and there are
+$\lceil N/\mathtt{BLOCK} \rceil$ blocks in each direction. Rounding up means the blocks
+cover the whole grid even when $N$ is not a multiple of \texttt{BLOCK}; the extra threads in
+the last row and column of blocks check \texttt{r < N} and \texttt{c < N} and do nothing if
+they fall outside the grid. Each thread works out its row and column from its block number
+and its position in the block, then reads its five values from global memory. Since
+neighboring threads need overlapping values, each input value is read by up to five
+different threads.
 
+\subsection{Shared-memory (tiled) CUDA version}
+The idea is to read each value from global memory once per block instead of up to five
+times. Each block sets aside a tile in shared memory that is two cells wider and taller than
+the block, so it can hold the block's own cells plus a one-cell border around them (called the
+halo). The kernel then works in three steps:
 \begin{enumerate}[leftmargin=1.5em]
-\item \textbf{Load.} Every thread inside the array copies its own cell into the tile.
-Threads in the first and last column of the block also copy the cell just to the left or
-right of the block, and threads in the first and last row copy the cell just above or below.
-Each halo load is skipped if that neighbor would be outside the array, so the kernel never
-reads outside $[0, N)$. Corner cells are not loaded because the five-point stencil does not
-use them.
-\item \textbf{Barrier.} All threads call \texttt{\_\_syncthreads()}. No thread returns
-before this point; threads outside the array skip the loads with an \texttt{if} but still
-reach the barrier, so every thread in the block arrives.
-\item \textbf{Compute.} Threads inside the array compute their output from the tile using
-the same boundary rule as the CPU.
+\item \textbf{Copy into the tile.} Each thread copies its own cell. Threads on the edges of
+the block also copy the neighboring cell just outside the block. A thread skips any copy that
+would fall outside the grid, so the program never reads past the end of the array.
+\item \textbf{Wait.} All threads call \texttt{\_\_syncthreads()}, which makes every thread
+wait until the whole tile is filled. No thread exits before this point, because the wait only
+works if every thread in the block reaches it.
+\item \textbf{Compute.} Each thread computes its output from the tile, using the same edge
+rule as the CPU.
 \end{enumerate}
+With \texttt{BLOCK} = 16, a block reads $256 + 64 = 320$ values from global memory to produce
+256 outputs, or 1.25 reads per output. The basic version does 5 reads per output.
 
-In a partial block at the right or bottom edge of the array, the last valid thread sits on
-the array boundary. Boundary cells are copied, not averaged, so that thread never needs the
-missing neighbor. For \texttt{BLOCK} = 16, a full block performs $256 + 4 \times 16 = 320$
-global loads to produce 256 outputs (1.25 loads per output), compared with 5 loads per output
-in the basic kernel.
+\subsection{Error checks and correctness test}
+Every CUDA call is checked, and the program stops with a message if one fails. After each
+kernel launch the program checks for launch errors and waits for the GPU to finish before
+using the results. Each GPU program also runs the CPU version, then compares every output
+cell. It prints the sum of all outputs (checksum) for both, the largest difference between
+them, and PASS if that difference is at most $10^{-5}$.
 
-\subsection{Error checking and verification}
-Every CUDA API call goes through a \texttt{CUDA\_CHECK} macro that prints the error and
-exits. After each kernel launch the program calls \texttt{cudaGetLastError()}, and it calls
-\texttt{cudaDeviceSynchronize()} before using any results. Each CUDA program computes the CPU
-reference itself, runs the kernel once, copies the result back, and compares every element.
-It prints both checksums (the sum of all outputs), the largest absolute difference, and
-PASS if that difference is at most $10^{-5}$.
-
-\section{Experimental Setup}
+\section{Test Setup}
 
 \begin{table}[!htb]
 \centering
@@ -106,48 +105,44 @@ PASS if that difference is at most $10^{-5}$.
 \small
 \begin{tabular}{@{}ll@{}}
 \toprule
-GPU & NVIDIA GeForce RTX 4060 Laptop GPU, compute capability 8.9 \\
-GPU resources & 24 SMs, 8188 MiB, 32 MB L2 cache, 1536 threads per SM, 1024 threads per block \\
-Memory bandwidth & 256 GB/s peak (128-bit bus, 8001 MHz memory clock) \\
-Driver / CUDA & Driver 620.70.06; \texttt{nvcc} 13.4 (V13.4.92) \\
-Host compiler & GCC 16.2.1; all programs built with \texttt{-O2} \\
-Problem sizes & $N = 513$ (correctness); $N = 4096$ and $8192$ (performance) \\
-Block sizes & \texttt{BLOCK} = 16 for the main comparison; 8, 16, 32 at $N = 8192$ \\
+Where & DSU Open OnDemand cluster, Jupyter session, node \texttt{Slurm-3-3} \\
+GPU & One slice (``MIG 1g.12gb'') of an NVIDIA H100 NVL: 16 of the card's 132 \\
+    & processors and 11 GB of its memory; compute capability 9.0 \\
+GPU limits & Up to 1024 threads per block, 48 KB shared memory per block \\
+Software & CUDA compiler \texttt{nvcc} 13.3 (V13.3.73), driver 610.57.04, GCC 12.2.0 \\
+Compiler option & \texttt{-O2} for all three programs \\
+Grid sizes & $N = 513$ for correctness; $N = 4096$ and $8192$ for timing \\
+Block sizes & \texttt{BLOCK} = 16 for the main comparison; 8, 16 and 32 at $N = 8192$ \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-The GPU reports a limit of 1024 threads per block, so \texttt{BLOCK} = 32 runs without
-substitution. At $N = 8192$ each array is 256 MiB, well within GPU memory.
+The cluster gave my session only a slice of the H100, so all GPU times are for that slice. The GPU allows 1024 threads per block, so \texttt{BLOCK} = 32 ($32 \times 32 =
+1024$ threads) was allowed and needed no substitute. At $N = 8192$ each grid takes 256 MB,
+which fits easily in the 11 GB available.
 
-All times come from \texttt{clock\_gettime(CLOCK\_MONOTONIC)}. Setup, allocation,
-correctness checks, and printing are outside every timed region.
+\textbf{How I timed it.} All times use the system's monotonic clock. Setting up data,
+allocating memory, checking answers and printing are never inside the timed part.
 \begin{itemize}[leftmargin=1.5em]
-\item \textbf{CPU:} one stencil application per trial, five trials, median reported.
-\item \textbf{GPU kernel only:} the input is copied to the GPU first. After one untimed
-warm-up launch and a device synchronize, I time 20 back-to-back launches on the same buffers,
-synchronize again, and divide by 20. This is repeated five times and the median is reported.
-\item \textbf{GPU end-to-end:} buffers are allocated first. The timer starts just before the
-host-to-device copy and stops after one kernel launch, the device-to-host copy, and a
-synchronize. Five trials, median reported.
+\item \textbf{CPU:} time one stencil run; repeat 5 times; report the median.
+\item \textbf{GPU kernel only:} copy the input to the GPU first, run the kernel once without
+timing it (warm-up), then time 20 kernel runs in a row and divide by 20. The program waits for
+the GPU to finish before starting and before stopping the clock. Repeat 5 times; report the
+median.
+\item \textbf{GPU end-to-end:} time copying the input to the GPU, one kernel run, and copying
+the result back. Repeat 5 times; report the median.
 \end{itemize}
 
 \section{Correctness}
 
-Table~\ref{tab:correct} shows the required check at $N = 513$, \texttt{BLOCK} = 16. Since
-513 is not a multiple of 16, the grid has 33 blocks per side and the last row and column of
-blocks are only partly used. Both kernels produce the same checksum as the CPU and a maximum
-error of zero. The results match exactly because all three versions add the same five
-\texttt{float} values in the same order and divide by 5.
-
 \begin{table}[!htb]
 \centering
-\caption{Correctness at $N = 513$, \texttt{BLOCK} = 16 (grid $33 \times 33$).}
+\caption{Correctness test, $N = 513$, \texttt{BLOCK} = 16.}
 \label{tab:correct}
 \small
 \begin{tabular}{@{}lrrrc@{}}
 \toprule
-Version & CPU checksum & GPU checksum & Max abs.\ error & Result \\
+Version & CPU checksum & GPU checksum & Largest difference & Result \\
 \midrule
 Basic & 131584.147807 & 131584.147807 & 0 & PASS \\
 Tiled & 131584.147807 & 131584.147807 & 0 & PASS \\
@@ -155,9 +150,11 @@ Tiled & 131584.147807 & 131584.147807 & 0 & PASS \\
 \end{tabular}
 \end{table}
 
-The test script also runs the tiled kernel for $N \in \{1, 2, 3, 17, 100, 1000\}$ with
-\texttt{BLOCK} $\in \{8, 16, 32\}$; all 18 runs pass. All performance numbers below come from
-runs that also passed this check.
+513 is not a multiple of 16, so this test also covers blocks that hang over the edge of the
+grid. Both GPU versions match the CPU exactly (difference of zero), because all three add the
+same five numbers in the same order. I also ran the tiled version on small and odd sizes
+($N$ = 1, 2, 3, 17, 100, 1000 with \texttt{BLOCK} = 8, 16, 32); all 18 runs passed. In total
+all 30 GPU runs, including every timing run, passed the check.
 
 \section{Results}
 
@@ -170,138 +167,135 @@ runs that also passed this check.
 \toprule
 $N$ & CPU & Basic kernel & Tiled kernel & Basic end-to-end & Tiled end-to-end \\
 \midrule
-4096 & 13.680 & 0.641 & 0.569 & 11.518 & 11.510 \\
-8192 & 51.288 & 2.398 & 2.587 & 45.517 & 45.805 \\
+4096 & 16.853 & 0.546 & 0.748 & 10.420 & 10.721 \\
+8192 & 66.283 & 2.179 & 2.979 & 41.292 & 42.119 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \begin{table}[!htb]
 \centering
-\caption{Speedups computed from Table~\ref{tab:times}.}
+\caption{Speedups (how many times faster), from Table~\ref{tab:times}.}
 \label{tab:speedup}
 \small
 \begin{tabular}{@{}rccccc@{}}
 \toprule
- & \multicolumn{2}{c}{Kernel speedup} & \multicolumn{2}{c}{End-to-end speedup} & Tiled over basic \\
+ & \multicolumn{2}{c}{Kernel vs.\ CPU} & \multicolumn{2}{c}{End-to-end vs.\ CPU} & Tiled vs.\ basic \\
 \cmidrule(lr){2-3}\cmidrule(lr){4-5}
 $N$ & $T_\mathrm{CPU}/T_\mathrm{basic}$ & $T_\mathrm{CPU}/T_\mathrm{tiled}$
     & Basic & Tiled & $T_\mathrm{basic}/T_\mathrm{tiled}$ \\
 \midrule
-4096 & 21.4 & 24.0 & 1.19 & 1.19 & 1.13 \\
-8192 & 21.4 & 19.8 & 1.13 & 1.12 & 0.93 \\
+4096 & 30.9 & 22.5 & 1.62 & 1.57 & 0.73 \\
+8192 & 30.4 & 22.3 & 1.61 & 1.57 & 0.73 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
+A tiled-vs-basic value below 1 means the tiled kernel was slower: 0.73 means it ran at 73\%
+of the basic kernel's speed.
+
 \subsection{Block-size experiment}
-Table~\ref{tab:block} gives kernel times at $N = 8192$ for all three block sizes. These runs
-come from the block-size part of the test script, so the \texttt{BLOCK} = 16 row is a
-second, separate measurement of the configuration in Table~\ref{tab:times}.
 
 \begin{table}[!htb]
 \centering
-\caption{Kernel time (ms) at $N = 8192$ for different block sizes.}
+\caption{Kernel time (ms) at $N = 8192$ for each block size.}
 \label{tab:block}
 \small
 \begin{tabular}{@{}rrrrrr@{}}
 \toprule
-\texttt{BLOCK} & Threads/block & Basic & Tiled & $T_\mathrm{basic}/T_\mathrm{tiled}$ & Tiled trial range \\
+\texttt{BLOCK} & Threads per block & Basic & Tiled & Tiled vs.\ basic & Extra halo reads per output \\
 \midrule
-8  & 64   & 2.285 & 2.551 & 0.90 & 2.27--2.87 \\
-16 & 256  & 2.556 & 2.352 & 1.09 & 2.27--2.50 \\
-32 & 1024 & 2.790 & 3.184 & 0.88 & 3.04--3.19 \\
+8  & 64   & 2.427 & 3.452 & 0.70 & 0.50 \\
+16 & 256  & 2.179 & 2.988 & 0.73 & 0.25 \\
+32 & 1024 & 2.558 & 3.305 & 0.77 & 0.125 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
+The \texttt{BLOCK} = 16 row was measured in a separate run from Table~\ref{tab:times}; the two
+runs agree to within 0.4\%. \texttt{BLOCK} = 16 was the fastest setting for both versions.
+
 \section{Discussion}
 
-\textbf{Both kernels are limited by memory bandwidth.} The stencil does four additions and
-one division per output but has to read and write 4 bytes for each cell, so the kernel's speed
-depends almost entirely on how fast the GPU can move data. At minimum, each launch reads the
-input array once and writes the output array once: 134 MB at $N = 4096$ and 537 MB at
-$N = 8192$. Dividing those amounts by the kernel times gives 210 GB/s (basic) and 236 GB/s
-(tiled) at $N = 4096$, and 224 GB/s (basic) and 208 GB/s (tiled) at $N = 8192$. These are
-81--92\% of the GPU's 256 GB/s peak, so neither kernel can get much faster without reducing
-the number of bytes that move between the GPU and its memory.
+\textbf{The tiled kernel was slower in every test.} It took 29--42\% longer than the basic
+kernel at every grid size and block size. Repeated measurements of the same setting differed
+by less than 2\%, so a gap this large is a real difference.
 
-\textbf{Shared memory gave only a small gain.} The tiled kernel issues 4 times fewer global
-load instructions than the basic kernel (1.25 instead of 5 per output at \texttt{BLOCK} = 16).
-That does not mean 4 times less traffic to GPU memory. In the basic kernel, neighboring
-threads read overlapping values, and those values are usually still in the L1 or L2 cache
-(32 MB on this GPU) when the next thread asks for them. Most of the extra loads in the basic
-kernel are therefore served by the caches, and each input value is still fetched from memory
-only about once. Shared memory removes the extra cache lookups but adds its own costs: the
-edge threads do extra work loading the halo while other threads wait, and every block has to
-pause at \texttt{\_\_syncthreads()}. The result was a 13\% gain at $N = 4096$ and no clear
-winner at $N = 8192$.
+\textbf{Why shared memory did not help (my best explanation).} The tiled kernel reads far
+fewer values from global memory (1.25 per output instead of 5), so I expected it to be faster,
+but it was slower. The likely reason is that the GPU already keeps recently read data in a fast
+automatic cache. When a thread in the basic kernel reads a value that its neighbor just read,
+the value probably comes from that cache, so the repeated reads cost little. The tiled kernel
+then does extra work that the basic kernel does not:
+\begin{itemize}[leftmargin=1.5em]
+\item it copies every value into shared memory and reads it back out,
+\item a few edge threads do the halo copies while the rest of their group waits, and
+\item all threads in the block must wait at \texttt{\_\_syncthreads()} for the slowest one.
+\end{itemize}
+I did not measure how often the cache was used (that needs a profiling tool I did not use),
+so this explanation fits the results but is not proven.
 
-\textbf{Measurements at $N = 8192$ vary between runs.} The two separate measurements of
-$N = 8192$, \texttt{BLOCK} = 16 disagree: the tiled kernel was 7\% slower in the first
-(2.587 vs.\ 2.398 ms) and 9\% faster in the second (2.352 vs.\ 2.556 ms). Within a single
-run, individual trials ranged from 2.25 to 2.59 ms. At $N = 4096$ the trials agreed to within
-about 2.5\%. The likely cause is that this laptop GPU changes its clock speed with power and
-temperature (it has a 50 W power limit), and the longer runs at $N = 8192$ are more exposed
-to that. A difference of less than about 10\% between the two kernels at $N = 8192$ should be
-read as a tie.
+\textbf{Block size.} The tiled kernel's disadvantage gets smaller as the block gets bigger
+(0.70, then 0.73, then 0.77). Bigger blocks have fewer halo cells per output (last column of
+Table~\ref{tab:block}), so they do less extra copying, which fits the explanation above.
+I do not know why \texttt{BLOCK} = 16 was faster than 8 and 32 for both versions. This GPU can
+keep enough threads running at the same time with any of the three block sizes, so a shortage
+of threads does not explain it. I did not investigate further.
 
-\textbf{Block size.} At $N = 8192$, \texttt{BLOCK} = 32 was the slowest setting for both
-kernels. An SM holds at most 1536 threads, so it fits six 256-thread blocks but only one
-1024-thread block. With \texttt{BLOCK} = 32, a third of each SM's thread slots stay empty,
-leaving fewer warps to hide memory delays. The tiled kernel probably loses more because when its one
-block per SM waits at \texttt{\_\_syncthreads()}, there is no other block on that SM to run
-in the meantime. With \texttt{BLOCK} = 8 every SM is full (24 blocks of 64 threads), and the
-basic kernel ran fastest there. The tiled kernel did worse at \texttt{BLOCK} = 8 because its
-halo is a larger share of the tile: 32 halo loads for 64 outputs, compared with 64 for 256 at
-\texttt{BLOCK} = 16. Its trials at \texttt{BLOCK} = 8 also varied the most (2.27--2.87 ms).
-Shared memory never limited the number of blocks: the largest tile, at \texttt{BLOCK} = 32,
-is $34 \times 34 \times 4 = 4624$ bytes, far below the 100 KB available per SM.
+\textbf{Copying data costs more than computing.} At $N = 8192$ the basic version takes 41.3 ms
+end to end, but only 2.2 ms of that (about 5\%) is the kernel. The rest is copying 537 MB to the
+GPU and back. Because of this, the GPU program is only 1.6 times faster than the CPU overall,
+and the 0.8 ms difference between the two kernels barely shows up in the end-to-end times. A
+GPU would help much more in a program that keeps the data on the GPU and runs many stencil steps
+before copying it back.
 
-\textbf{Data transfer dominates end-to-end time.} At $N = 8192$ the end-to-end time is
-45.5 ms, of which the kernel takes 2.4 ms (5\%). The other 43 ms is copying 537 MB over PCIe,
-about 12.5 GB/s. The CPU needs 51.3 ms for the whole stencil, so for a single stencil
-application the GPU saves only about 6 ms, and the tiled kernel's improvement does not show up
-end to end. The GPU would pay off much more if the data stayed on the GPU for many stencil
-steps, so that the copy cost is paid once. Using pinned host memory (\texttt{cudaMallocHost})
-would likely raise the copy speed, but I kept ordinary \texttt{malloc} memory to match the
-assignment's setup.
-
-\textbf{CPU timing.} The first CPU trial was always slower (74 ms vs.\ about 51 ms at
-$N = 8192$) most likely because it is the first time the program writes to the output array, so the
-operating system has to map those memory pages during that trial. Reporting the median of five trials removes
-this one-time cost.
+\textbf{Some slow trials.} At $N = 8192$ the first end-to-end trial was often about twice as
+slow as the others (for example 80.0 ms vs.\ 41.2 ms), and the first CPU trial took 224 ms
+instead of 66 ms. I think this is a one-time setup cost the first time memory is used, but I
+did not test that. A few other trials were also slow, probably because other people's jobs
+were running on the same machine. Using the median of five trials keeps these outliers out of
+the results.
 
 \section{Limitations}
-These results come from a laptop GPU (RTX 4060 Laptop), whose clock speed changes with
-power and temperature. Timings use a host clock with explicit device synchronization rather
-than CUDA events. The program supports only square arrays and square blocks.
+I had only a 16-processor slice of the H100. A full card would likely be much faster, and the
+comparison between the two kernels might come out differently on other GPUs. The programs only
+handle square grids and square blocks.
 
 \clearpage
 \appendix
 \section{Execution Evidence}
-Excerpts from \texttt{local\_test\_results/evidence.txt}, produced by \texttt{run\_all.sh}.
+Excerpts from \texttt{results/evidence.txt}, produced by \texttt{run\_all.sh} in the Jupyter
+session on the course cluster.
 
 \begin{Verbatim}
+$ hostname
+Slurm-3-3
+
 $ nvidia-smi --query-gpu=name,memory.total,driver_version,compute_cap --format=csv
 name, memory.total [MiB], driver_version, compute_cap
-NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, 620.70.06, 8.9
+NVIDIA H100 NVL, 95830 MiB, 610.57.04, 9.0
+NVIDIA H100 NVL, 95830 MiB, 610.57.04, 9.0
+
+$ nvidia-smi     (MIG section)
+| GPU  GI  CI  MIG |              Shared Memory-Usage |        Vol|        Shared         |
+|      ID  ID  Dev |                Shared BAR1-Usage | SM     Unc| CE ENC  DEC  OFA  JPG |
+|  0   10   0   0  |              15MiB / 11008MiB    | 16      0 |  1   0    1    0    1 |
 
 $ nvcc --version
-Cuda compilation tools, release 13.4, V13.4.92
-Build cuda_13.4.r13.4/compiler.38855100_0
+Cuda compilation tools, release 13.3, V13.3.73
+Build cuda_13.3.r13.3/compiler.38244171_0
 \end{Verbatim}
 
 \begin{Verbatim}
 $ ./stencil_basic 513 16
-[basic] GPU: NVIDIA GeForce RTX 4060 Laptop GPU (CC 8.9, 24 SMs, maxThreadsPerBlock=1024,
-        sharedMemPerBlock=49152 B)
+[basic] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
 [basic] N=513 BLOCK=16 grid=33x33
   CPU checksum = 131584.147807
   GPU checksum = 131584.147807
   max abs error = 0.000e+00  -> PASS
 
 $ ./stencil_tiled 513 16
+[tiled] GPU: NVIDIA H100 NVL MIG 1g.12gb (CC 9.0, 16 SMs, maxThreadsPerBlock=1024, sharedMemPerBlock=49152 B)
 [tiled] N=513 BLOCK=16 grid=33x33
   CPU checksum = 131584.147807
   GPU checksum = 131584.147807
@@ -310,22 +304,26 @@ $ ./stencil_tiled 513 16
 
 \begin{Verbatim}
 $ ./stencil_cpu 8192
-  trials (ms): 74.447 52.629 50.611 50.079 51.288
-RESULT impl=cpu N=8192 BLOCK=- cpu_ms=51.2880
+  trials (ms): 223.999 66.287 65.669 66.283 65.942
+RESULT impl=cpu N=8192 BLOCK=- cpu_ms=66.2832
 
 $ ./stencil_basic 8192 16
-  kernel avg per launch (ms), 5 trials of 20 launches: 2.5526 2.5533 2.3980 2.2538 2.2611
-  end-to-end (ms), 5 trials: 45.5246 45.5072 45.5427 45.5172 45.5082
-RESULT impl=basic N=8192 BLOCK=16 kernel_ms=2.3980 e2e_ms=45.5172 maxerr=0.000e+00 PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 2.1793 2.1801 2.1795 2.1763 2.1749
+  end-to-end (ms), 5 trials: 80.0371 41.2920 41.2074 41.1630 41.3282
+RESULT impl=basic N=8192 BLOCK=16 kernel_ms=2.1793 e2e_ms=41.2920 maxerr=0.000e+00 PASS
 
 $ ./stencil_tiled 8192 16
-  kernel avg per launch (ms), 5 trials of 20 launches: 2.4156 2.5705 2.5865 2.5907 2.5907
-  end-to-end (ms), 5 trials: 45.8578 45.8050 45.8836 45.7048 45.3658
-RESULT impl=tiled N=8192 BLOCK=16 kernel_ms=2.5865 e2e_ms=45.8050 maxerr=0.000e+00 PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 2.9888 2.9824 2.9739 2.9778 2.9786
+  end-to-end (ms), 5 trials: 78.3980 42.1128 42.1188 42.0499 50.2158
+RESULT impl=tiled N=8192 BLOCK=16 kernel_ms=2.9786 e2e_ms=42.1188 maxerr=0.000e+00 PASS
+
+$ ./stencil_basic 8192 32
+  kernel avg per launch (ms), 5 trials of 20 launches: 2.5583 2.5583 2.5584 2.5563 2.5550
+RESULT impl=basic N=8192 BLOCK=32 kernel_ms=2.5583 e2e_ms=46.5327 maxerr=0.000e+00 PASS
 
 $ ./stencil_tiled 8192 32
-  kernel avg per launch (ms), 5 trials of 20 launches: 3.0399 3.1776 3.1836 3.1864 3.1901
-RESULT impl=tiled N=8192 BLOCK=32 kernel_ms=3.1836 e2e_ms=46.1098 maxerr=0.000e+00 PASS
+  kernel avg per launch (ms), 5 trials of 20 launches: 3.3114 3.3077 3.3041 3.3040 3.3050
+RESULT impl=tiled N=8192 BLOCK=32 kernel_ms=3.3050 e2e_ms=42.0499 maxerr=0.000e+00 PASS
 \end{Verbatim}
 
 \end{document}
