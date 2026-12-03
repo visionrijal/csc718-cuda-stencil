@@ -50,8 +50,11 @@ python3 make_tables.py     # prints the report tables from results/summary.txt
 
 ## Environment
 
-- GPU model: **(fill in from results/evidence.txt, nvidia-smi section)**
-- CUDA compiler: **(fill in from results/evidence.txt, nvcc --version section)**
+Results below are from a local test run (full log in `local_test_results/evidence.txt`):
+
+- GPU model: NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, compute capability 8.9, 24 SMs, maxThreadsPerBlock = 1024, 48 KB shared memory per block
+- Driver: 620.70.06
+- CUDA compiler: nvcc 13.4 (V13.4.92); host compiler gcc 16.2.1
 - Each CUDA program also prints the GPU name, compute capability, SM count, `maxThreadsPerBlock` and shared memory per block. It refuses to run if BLOCK x BLOCK exceeds `maxThreadsPerBlock`, so it confirms that BLOCK = 32 (1024 threads) is supported.
 
 ## Problem sizes and block sizes
@@ -59,6 +62,39 @@ python3 make_tables.py     # prints the report tables from results/summary.txt
 - Correctness: N = 513, BLOCK = 16 (513 is not a multiple of 16, so the last block row and column are partial).
 - Performance: N = 4096 and N = 8192, BLOCK = 16 for all three implementations.
 - Block-size experiment: N = 8192, BLOCK in {8, 16, 32}.
+
+## Local results (RTX 4060 Laptop GPU)
+
+All 30 GPU runs in `run_all.sh` passed, including the extra non-divisible N checks. Times are in ms, median of 5 trials.
+
+**Correctness (N = 513, BLOCK = 16)**
+
+| Version | CPU checksum | GPU checksum | Max abs error | Status |
+|---|---|---|---|---|
+| basic | 131584.147807 | 131584.147807 | 0.000e+00 | PASS |
+| tiled | 131584.147807 | 131584.147807 | 0.000e+00 | PASS |
+
+**Main comparison (BLOCK = 16)**
+
+| N | CPU | basic kernel | tiled kernel | basic end-to-end | tiled end-to-end |
+|---|---|---|---|---|---|
+| 4096 | 13.680 | 0.6406 | 0.5694 | 11.518 | 11.510 |
+| 8192 | 51.288 | 2.5557 | 2.3521 | 45.866 | 45.418 |
+
+**Speedups (BLOCK = 16)**
+
+| N | basic kernel | tiled kernel | basic end-to-end | tiled end-to-end | tiled vs basic kernel |
+|---|---|---|---|---|---|
+| 4096 | 21.4x | 24.0x | 1.19x | 1.19x | 1.125x |
+| 8192 | 20.1x | 21.8x | 1.12x | 1.13x | 1.087x |
+
+**Block-size experiment (N = 8192, kernel time)**
+
+| BLOCK | threads/block | basic kernel | tiled kernel | tiled vs basic |
+|---|---|---|---|---|
+| 8 | 64 | 2.2854 | 2.5507 | 0.896x |
+| 16 | 256 | 2.5557 | 2.3521 | 1.087x |
+| 32 | 1024 | 2.7900 | 3.1836 | 0.876x |
 
 ## Implementation summary
 
