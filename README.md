@@ -79,16 +79,18 @@ All 30 GPU runs in `run_all.sh` passed, including the extra non-divisible N chec
 | N | CPU | basic kernel | tiled kernel | basic end-to-end | tiled end-to-end |
 |---|---|---|---|---|---|
 | 4096 | 13.680 | 0.6406 | 0.5694 | 11.518 | 11.510 |
-| 8192 | 51.288 | 2.5557 | 2.3521 | 45.866 | 45.418 |
+| 8192 | 51.288 | 2.3980 | 2.5865 | 45.517 | 45.805 |
 
 **Speedups (BLOCK = 16)**
 
 | N | basic kernel | tiled kernel | basic end-to-end | tiled end-to-end | tiled vs basic kernel |
 |---|---|---|---|---|---|
 | 4096 | 21.4x | 24.0x | 1.19x | 1.19x | 1.125x |
-| 8192 | 20.1x | 21.8x | 1.12x | 1.13x | 1.087x |
+| 8192 | 21.4x | 19.8x | 1.13x | 1.12x | 0.927x |
 
 **Block-size experiment (N = 8192, kernel time)**
+
+The BLOCK = 16 row is a second, separate run of the configuration above. At N = 8192 the two kernels swap order between runs (trials vary by about 10% on this laptop GPU), so the difference there is within noise.
 
 | BLOCK | threads/block | basic kernel | tiled kernel | tiled vs basic |
 |---|---|---|---|---|

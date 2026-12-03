@@ -10,7 +10,14 @@ for line in open(path):
     rows.append(d)
 
 cpu = {int(d["N"]): float(d["cpu_ms"]) for d in rows if d["impl"] == "cpu"}
-gpu = {(d["impl"], int(d["N"]), int(d["BLOCK"])): d for d in rows if d["impl"] != "cpu"}
+# run_all.sh runs (N2, BLOCK=16) twice: once in the main comparison and again in the
+# block-size study. Main tables use the first run; the block-size table uses the last.
+gpu, gpu_last = {}, {}
+for d in rows:
+    if d["impl"] != "cpu":
+        key = (d["impl"], int(d["N"]), int(d["BLOCK"]))
+        gpu.setdefault(key, d)
+        gpu_last[key] = d
 
 print("## Correctness (N=513, BLOCK=16)\n")
 print("| Version | max abs error | Status |\n|---|---|---|")
@@ -39,7 +46,7 @@ nmax = max(big)
 print(f"\n## Block-size experiment (N={nmax}), kernel ms\n")
 print("| BLOCK | threads/block | basic kernel | tiled kernel | tiled vs basic |\n|---|---|---|---|---|")
 for B in (8, 16, 32):
-    b, t = gpu.get(("basic", nmax, B)), gpu.get(("tiled", nmax, B))
+    b, t = gpu_last.get(("basic", nmax, B)), gpu_last.get(("tiled", nmax, B))
     if b and t:
         bk, tk = float(b["kernel_ms"]), float(t["kernel_ms"])
         print(f"| {B} | {B*B} | {bk:.4f} | {tk:.4f} | {bk/tk:.3f}x |")
